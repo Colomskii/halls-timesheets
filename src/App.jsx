@@ -622,8 +622,8 @@ const mobileShiftFields = [
   {key:'start',label:'Start time',type:'text',placeholder:'HH:MM',required:true},
   {key:'finish',label:'Finish time',type:'text',placeholder:'HH:MM',required:true},
   {key:'breaks',label:'Breaks taken',type:'select'},
-  {key:'commute',label:'Total commute time',type:'text',placeholder:'Enter time'},
-  {key:'swipe',label:'Swipe in / out',type:'text',placeholder:'Enter details'},
+  {key:'commute',label:'Total commute time (duration)',type:'duration'},
+  {key:'swipe',label:'Swipe in / out',type:'select'},
 ];
 const mobileOfficeFields = [
   {key:'working',label:'Total working hours'},
@@ -661,6 +661,36 @@ function MobileNativePicker({ type, value, disabled, ...inputProps }) {
     <CalendarDays className="mobilePickerIcon" size={18} aria-hidden="true" />
     <input {...inputProps} type={type} value={value || ''} disabled={disabled} onInput={type==='date'?inputProps.onChange:undefined} />
   </span>;
+}
+
+// Commute is an elapsed duration, not a clock time. Keep it in the existing string field.
+function commuteParts(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return {hours:'', minutes:''};
+  const match = /^(?:(\d{1,3})h(?:\s+(\d{1,2})m)?|(\d{1,2})m)$/i.exec(text);
+  if (!match) return null; // Preserve historical free-text values without guessing their meaning.
+  const minutes = match[2] ?? match[3] ?? '';
+  if (minutes !== '' && Number(minutes) > 59) return null;
+  return {hours:match[1] ?? '', minutes};
+}
+function commuteValue(hours, minutes) {
+  return [hours !== '' ? `${Number(hours)}h` : '', minutes !== '' ? `${Number(minutes)}m` : ''].filter(Boolean).join(' ');
+}
+function CommuteEntry({id, value, onChange, disabled}) {
+  const parts = commuteParts(value);
+  if (!parts) return <span className="commuteLegacy" title="Existing commute entry"><span>{value}</span>{!disabled && <button type="button" onClick={()=>onChange('')} aria-label="Replace existing commute duration" title="Replace with hours and minutes">×</button>}</span>;
+  const change = (key, raw) => {
+    if (!/^\d*$/.test(raw) || raw.length > (key==='hours'?3:2) || (key==='minutes' && Number(raw)>59)) return;
+    const next = {...parts,[key]:raw};
+    onChange(commuteValue(next.hours,next.minutes));
+  };
+  return <span className="commuteEntry" role="group" aria-label="Total commute duration">
+    <span className="commutePart"><input id={id} type="text" inputMode="numeric" autoComplete="off" maxLength={3} aria-label="Commute hours" placeholder="0" value={parts.hours} disabled={disabled} onChange={e=>change('hours',e.target.value)}/><span aria-hidden="true">h</span></span>
+    <span className="commutePart"><input type="text" inputMode="numeric" autoComplete="off" maxLength={2} aria-label="Commute minutes (0–59)" placeholder="00" value={parts.minutes} disabled={disabled} onChange={e=>change('minutes',e.target.value)}/><span aria-hidden="true">m</span></span>
+  </span>;
+}
+function legacySwipeOption(value) {
+  return value && !['Yes','No'].includes(value) ? <option value={value}>{value}</option> : null;
 }
 
 function Timesheet({sheet,setSheet,editable,admin}){
@@ -719,16 +749,17 @@ function Timesheet({sheet,setSheet,editable,admin}){
     const common={id,value:row[key]||'',disabled,'data-timesheet-row':index,'data-timesheet-field':key,
       onChange:e=>updateRow(index,key,e.target.value),
       onBlur:key==='date'?e=>updateRow(index,key,e.currentTarget.value):undefined};
+    if(type==='duration') return <div key={key} className={`mobileField mobileField-${key}`}><span>{label}</span><CommuteEntry id={id} value={row[key]} disabled={disabled} onChange={value=>updateRow(index,key,value)} /></div>;
     return <label key={key} className={`mobileField mobileField-${key}`} htmlFor={id}>
       <span>{label}{required&&<span aria-hidden="true" className="requiredStar"> *</span>}</span>
-      {type==='select'?<select {...common}><option value="">Select</option><option value="Yes">Yes</option><option value="No">No</option></select>
+      {type==='select'?<select {...common}><option value="">Select</option><option value="Yes">Yes</option><option value="No">No</option>{key==='swipe'&&legacySwipeOption(row[key])}</select>
         :type==='date'?<MobileNativePicker {...common} type="date" aria-label={label} />
         :['start','finish'].includes(key)?<ClockEntry id={id} label={label} rowIndex={index} value={row[key]||''} disabled={disabled} onChange={value=>updateRow(index,key,value)} />
         :<input {...common} type={type} placeholder={placeholder||''} autoComplete="off"/>}
     </label>;
   }
-  const dateType='date';const selectKeys=['onCall','breaks'];
-  function gridTable(displayRows,print=false,showTotals=!print){return <table className="timesheetTable"><colgroup>{[8,6,14,7,7,6,7,6,6,6,7,7,6,7].map((w,i)=><col key={i} style={{width:`${w}%`}}/>)}</colgroup><thead><tr>{columns.map(([key,label])=><th key={key} className={key==='risk'?'riskHead':key==='fatigue'?'fatigueHead':''}>{label}</th>)}</tr></thead><tbody>{displayRows.map((r,i)=><tr key={r.id||i}>{columns.map(([key])=><td key={key} className={key==='working'||key==='shiftsClaim'?'yellowCell':''}>{print?<span>{r[key]||'\u00a0'}</span>:selectKeys.includes(key)?<select aria-label={key} value={r[key]||''} disabled={!editable} onChange={e=>updateRow(i,key,e.target.value)}><option value=""></option><option>Yes</option><option>No</option></select>:['start','finish'].includes(key)?<ClockEntry label={key==='start'?'Start time':'Finish time'} className="clockDesktop" rowIndex={i} value={r[key]||''} disabled={!editable} onChange={value=>updateRow(i,key,value)} />:<input aria-label={key} data-timesheet-row={i} data-timesheet-field={key} disabled={!editable&&!(admin&&officeKeys.includes(key))} className="tableInput" type={key==='date'?dateType:'text'} value={r[key]||''} onChange={e=>updateRow(i,key,e.target.value)} onInput={key==='date'?e=>updateRow(i,key,e.currentTarget.value):undefined} onBlur={key==='date'?e=>updateRow(i,key,e.currentTarget.value):undefined}/>}</td>)}</tr>)}</tbody>{showTotals && <tfoot><tr className="totalsRow"><td colSpan={8}>TOTAL{totals.estimated ? ' (hours estimated where not recorded)' : ''}</td><td className="yellowCell">{totals.hours}</td><td className="yellowCell">{totals.shifts}</td><td colSpan={4}></td></tr></tfoot>}</table>}
+  const dateType='date';const selectKeys=['onCall','breaks','swipe'];
+  function gridTable(displayRows,print=false,showTotals=!print){return <table className="timesheetTable"><colgroup>{[8,6,14,7,7,6,7,6,6,6,7,7,6,7].map((w,i)=><col key={i} style={{width:`${w}%`}}/>)}</colgroup><thead><tr>{columns.map(([key,label])=><th key={key} className={key==='risk'?'riskHead':key==='fatigue'?'fatigueHead':''}>{label}</th>)}</tr></thead><tbody>{displayRows.map((r,i)=><tr key={r.id||i}>{columns.map(([key])=><td key={key} className={key==='working'||key==='shiftsClaim'?'yellowCell':''}>{print?<span>{r[key]||'\u00a0'}</span>:selectKeys.includes(key)?<select aria-label={key} value={r[key]||''} disabled={!editable} onChange={e=>updateRow(i,key,e.target.value)}><option value=""></option><option>Yes</option><option>No</option>{key==='swipe'&&legacySwipeOption(r[key])}</select>:key==='commute'?<CommuteEntry value={r[key]} disabled={!editable} onChange={value=>updateRow(i,key,value)} />:['start','finish'].includes(key)?<ClockEntry label={key==='start'?'Start time':'Finish time'} className="clockDesktop" rowIndex={i} value={r[key]||''} disabled={!editable} onChange={value=>updateRow(i,key,value)} />:<input aria-label={key} data-timesheet-row={i} data-timesheet-field={key} disabled={!editable&&!(admin&&officeKeys.includes(key))} className="tableInput" type={key==='date'?dateType:'text'} value={r[key]||''} onChange={e=>updateRow(i,key,e.target.value)} onInput={key==='date'?e=>updateRow(i,key,e.currentTarget.value):undefined} onBlur={key==='date'?e=>updateRow(i,key,e.currentTarget.value):undefined}/>}</td>)}</tr>)}</tbody>{showTotals && <tfoot><tr className="totalsRow"><td colSpan={8}>TOTAL{totals.estimated ? ' (hours estimated where not recorded)' : ''}</td><td className="yellowCell">{totals.hours}</td><td className="yellowCell">{totals.shifts}</td><td colSpan={4}></td></tr></tfoot>}</table>}
   function front(pageNo,print=false){return <><div className="sheetHeader"><div className="paperMeta"><strong>Document: HB.FRM.82</strong><span>Date Issue: 11/2022</span><span>Rev: 10</span></div><h2>TIMESHEET - (FATIGUE - RISK MANAGEMENT NR/L2/OHS/003)</h2></div><div className="sheetInstructions"><b>The working hours is calculated using HSE-Fatigue-and-Risk-Index-FRI-Calculator (Weekly Cycle)</b><span>Fatigue Index: Should be no more than 35 for day shifts; should be no more than 45 for night shifts.</span><span>Risk Index: Scores should not be above 1.6.</span></div><div className="sheetTop"><div className="weekBlock"><label>Week No:</label>{print?<span>{sheet.weekNo||'\u00a0'}</span>:<input value={sheet.weekNo||''} disabled={!editable} onChange={e=>update('weekNo',e.target.value)}/>}</div><div className="paperTopEntries"><label>Employees Name: <strong>{sheet.employeeName}</strong></label><label>Employment Status: {print?<strong>{sheet.employmentStatus}</strong>:<input value={sheet.employmentStatus||''} disabled={!editable} onChange={e=>update('employmentStatus',e.target.value)}/>}</label><label>MONTH {print?<strong>{displayPeriod(sheet.period)}</strong>:<input type="month" value={sheet.period||''} disabled={!editable} onChange={e=>update('period',e.target.value)}/>}</label></div><div className="officeLabel">OFFICE USE</div></div>{print?gridTable([...pages[pageNo],...Array.from({length:Math.max(0,9-pages[pageNo].length)},emptyRow)],true,pageNo===pages.length-1):gridTable(rows)}{print&&pageNo===pages.length-1&&<div className="printedShiftTotal">TOTAL SHIFTS CLAIMED: {totals.shifts}</div>}</>}
   const legal=<div className="sheetFooter"><div className="requirements"><div>1. No-one shall work more than 13 consecutive turns of duty in any 14-day period.</div><div>2. No more than 72 hours to be worked per calendar week (00:00hrs Sunday to 23:59 hrs Saturday).</div><div>3. No more than 12 hours to be worked per turn of duty/shift.</div><div>4. A minimum rest period of 12 hours between shifts including any travelling time.</div><div>5. Ensure to access the Sentinel App through using Swipe In/Out on every shift with the COSS / person in charge (maintaining safe access to the NWR Infrastructure).</div><strong>DECLARATION</strong><div>I hereby waive the restrictions on the 48 hour average weekly working time set out in Working Time Regulations 1998 (normal average of over 17 weeks).</div><div className="signature"><div>Signature: <b>{sheet.declarationName||''}</b></div><div className="noticeOrange">Note: Not driving; sharing transportation</div></div><div className="dateSign">Date Sign: {sheet.declarationDate||''}</div></div><div className="managerBox"><strong>MANAGER'S APPROVAL:</strong><div>Name: {sheet.managerName||''}</div><div>Signature: {sheet.managerSignature||''}</div><div>Date Signed: {sheet.managerDate||''}</div></div></div>;
   return <>

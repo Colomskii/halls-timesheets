@@ -688,3 +688,23 @@
 /* Compact grand-total row on the final printed/PDF page. */
 .pdfExportSandbox .timesheetTable .totalsRow td { height:24px !important; padding:3px !important; font-size:9px !important; }
 @media print { .printPage .timesheetTable .totalsRow td { height:24px !important; padding:3px !important; font-size:9px !important; } }
+
+
+/* Explicit elapsed commute duration (hours and minutes), not a time of day. */
+.commuteEntry { display:flex; align-items:center; gap:2px; width:100%; min-width:0; }
+.commutePart { display:flex; align-items:center; flex:1 1 0; min-width:0; gap:1px; }
+.commutePart input { width:100%; min-width:0; border:0; background:transparent; padding:2px 0; font-size:10px; color:#23333c; text-align:center; }
+.commutePart > span { flex:none; font-size:9px; color:#536873; padding-right:2px; }
+.commutePart input::placeholder { color:#819099; opacity:1; }
+.commuteLegacy { display:flex; align-items:center; gap:2px; padding:2px; overflow-wrap:anywhere; }
+.commuteLegacy > span { min-width:0; flex:1; }
+.commuteLegacy button { flex:none; border:0; background:transparent; color:#8e3333; padding:2px; }
+@media screen and (max-width:900px) {
+  .mobileShiftFields .mobileField-commute { display:flex; flex-direction:column; gap:6px; font-size:12px; font-weight:700; color:#3a4d58; }
+  .mobileShiftFields .commuteEntry { gap:12px; }
+  .mobileShiftFields .commutePart { position:relative; }
+  .mobileShiftFields .commutePart input { width:100%; height:46px; padding:10px 38px 10px 11px; text-align:left; }
+  .mobileShiftFields .commutePart > span { position:absolute; right:12px; font-size:14px; pointer-events:none; }
+  .mobileShiftFields .commuteLegacy { min-height:46px; border:1px solid #cbd6dc; border-radius:7px; padding:10px; }
+  .mobileShiftFields .commuteLegacy button { min-width:36px; min-height:36px; }
+}
