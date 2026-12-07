@@ -468,8 +468,11 @@ function App(){
      try{
        const token=await user.getIdTokenResult();
        if(current!==generation)return;
-       unsubscribeProfile=onSnapshot(doc(db,'users',user.uid),snap=>{
+       unsubscribeProfile=onSnapshot(doc(db,'users',user.uid),{includeMetadataChanges:true},snap=>{
          if(current!==generation)return;
+         // Do not unlock the application using a cached profile. Wait for
+         // Firestore to confirm the current password-change requirement.
+         if(snap.metadata.fromCache)return;
          const data=snap.exists()?snap.data():{missing:true};
          if(data.mustChangePassword!==true && data.passwordChangedAt!=null && Number(token.claims.auth_time)<=data.passwordChangedAt){
            setProfile(null);setAuthError('Password changed. Please sign in again with your new password.');
