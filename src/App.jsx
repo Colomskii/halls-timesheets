@@ -624,10 +624,11 @@ const mobileShiftFields = [
   {key:'breaks',label:'Breaks taken',type:'select'},
   {key:'commute',label:'Total commute time (duration)',type:'duration'},
   {key:'swipe',label:'Swipe in / out',type:'select'},
+  {key:'working',label:'Total working hours',type:'text',placeholder:'e.g. 8.5',inputMode:'decimal'},
+  {key:'shiftsClaim',label:'Total shifts claimed',type:'text',placeholder:'e.g. 1',inputMode:'decimal'},
 ];
+const mobileClaimKeys = ['working','shiftsClaim'];
 const mobileOfficeFields = [
-  {key:'working',label:'Total working hours'},
-  {key:'shiftsClaim',label:'Total shifts claim'},
   {key:'duty',label:'Duty length'},
   {key:'rest',label:'Rest length'},
   {key:'risk',label:'Risk score'},
@@ -743,9 +744,10 @@ function Timesheet({sheet,setSheet,editable,admin}){
     setRevealedEmptyIds(ids=>ids.filter(id=>id!==target.id));
     if(expandedShiftId===target.id)setExpandedShiftId(nextRows[0]?.id||null);
   }
-  function mobileField({key,label,type,placeholder,required},row,index){
+  function mobileField({key,label,type,placeholder,required,inputMode},row,index){
     const id=`mobile-shift-${row.id}-${key}`;
-    const disabled=!editable;
+    // Workers enter claims before submission; managers retain existing review access.
+    const disabled=!(editable || (admin && mobileClaimKeys.includes(key)));
     const common={id,value:row[key]||'',disabled,'data-timesheet-row':index,'data-timesheet-field':key,
       onChange:e=>updateRow(index,key,e.target.value),
       onBlur:key==='date'?e=>updateRow(index,key,e.currentTarget.value):undefined};
@@ -755,7 +757,7 @@ function Timesheet({sheet,setSheet,editable,admin}){
       {type==='select'?<select {...common}><option value="">Select</option><option value="Yes">Yes</option><option value="No">No</option>{key==='swipe'&&legacySwipeOption(row[key])}</select>
         :type==='date'?<MobileNativePicker {...common} type="date" aria-label={label} />
         :['start','finish'].includes(key)?<ClockEntry id={id} label={label} rowIndex={index} value={row[key]||''} disabled={disabled} onChange={value=>updateRow(index,key,value)} />
-        :<input {...common} type={type} placeholder={placeholder||''} autoComplete="off"/>}
+        :<input {...common} type={type} inputMode={inputMode} placeholder={placeholder||''} autoComplete="off"/>}
     </label>;
   }
   const dateType='date';const selectKeys=['onCall','breaks','swipe'];
@@ -790,14 +792,14 @@ function Timesheet({sheet,setSheet,editable,admin}){
               <span className="mobileShiftNumber">{index+1}</span><span className="mobileShiftSummary"><strong>Shift {index+1}</strong><small>{summary||'New shift — no details entered'}</small></span><span className={`mobileShiftState ${!filled?'isBlank':complete?'isComplete':'isIncomplete'}`}>{!filled?'New':complete?'Ready':'Incomplete'}</span>{expanded?<ChevronUp size={18}/>:<ChevronDown size={18}/>}</button>
             {expanded&&<div id={`mobile-shift-body-${row.id}`} className="mobileShiftBody">
               <div className="mobileShiftFields">{mobileShiftFields.map(field=>mobileField(field,row,index))}</div>
-              {(admin||hasOfficeData)&&<details className="mobileOfficeDetails"><summary><span className="mobileOfficeBadge">OFFICE USE</span><span className="mobileOfficeSummary">{hasOfficeData?'Calculations recorded':'Hours, duty and risk scores'}</span><ChevronDown className="mobileOfficeChevron" size={17} aria-hidden="true" /></summary><div className="mobileOfficeGrid">{mobileOfficeFields.map(({key,label})=><label key={key} className={`mobileOfficeField mobileOffice-${key}`}><span>{label}</span><input value={row[key]||''} disabled={!admin} onChange={e=>updateRow(index,key,e.target.value)} inputMode="decimal"/></label>)}</div></details>}
+              {(admin||hasOfficeData)&&<details className="mobileOfficeDetails"><summary><span className="mobileOfficeBadge">OFFICE USE</span><span className="mobileOfficeSummary">{hasOfficeData?'Calculations recorded':'Duty, rest and risk scores'}</span><ChevronDown className="mobileOfficeChevron" size={17} aria-hidden="true" /></summary><div className="mobileOfficeGrid">{mobileOfficeFields.map(({key,label})=><label key={key} className={`mobileOfficeField mobileOffice-${key}`}><span>{label}</span><input value={row[key]||''} disabled={!admin} onChange={e=>updateRow(index,key,e.target.value)} inputMode="decimal"/></label>)}</div></details>}
               {editable&&<div className="mobileRowActions"><button type="button" className="secondary" onClick={()=>duplicateMobileShift(index)}><Copy size={16}/> Duplicate shift</button><button type="button" className="mobileRemove" onClick={()=>removeMobileShift(index)}><Trash2 size={16}/> Remove</button></div>}
             </div>}
           </section>;
         })}
       </div>
       {editable&&<button type="button" className="mobileAddShift" onClick={addMobileShift}><Plus size={18}/> Add another shift</button>}
-      <div className="mobileTotals" aria-live="polite"><div><span>Total working hours</span><strong>{totals.hours}</strong></div><div><span>Total shifts claimed</span><strong>{totals.shifts}</strong></div>{totals.estimated&&<small>Hours estimated from start and finish where office hours are not recorded; breaks not deducted.</small>}</div>
+      <div className="mobileTotals" aria-live="polite"><div><span>Total working hours</span><strong>{totals.hours}</strong></div><div><span>Total shifts claimed</span><strong>{totals.shifts}</strong></div>{totals.estimated&&<small>Hours estimated from start and finish where working hours are not entered; breaks not deducted.</small>}</div>
       <p className="mobileRowHint">{printable.length} entered shift row(s) · {pages.length} printable A4 landscape page(s). You can repeat a shift using Duplicate shift.</p>
       <button type="button" className="mobileOriginalToggle" aria-expanded={showOriginal} onClick={()=>setShowOriginal(value=>!value)}>{showOriginal?<EyeOff size={17}/>:<Eye size={17}/>} {showOriginal?'Hide original form':'View original form'} {showOriginal?<ChevronUp size={16}/>:<ChevronDown size={16}/>}</button>
     </div>

@@ -708,3 +708,53 @@
   .mobileShiftFields .commuteLegacy { min-height:46px; border:1px solid #cbd6dc; border-radius:7px; padding:10px; }
   .mobileShiftFields .commuteLegacy button { min-width:36px; min-height:36px; }
 }
+
+/* Mobile-only: commute duration uses the same visible input treatment as shift times. */
+@media screen and (max-width:900px) {
+  .mobileShiftFields .commutePart {
+    min-width:0;
+  }
+  .mobileShiftFields .commutePart input {
+    box-sizing:border-box;
+    display:block;
+    width:100%;
+    min-width:0;
+    height:48px;
+    padding:10px 34px 10px 11px;
+    border:1px solid #b8cbd5;
+    border-radius:7px;
+    background:#f0f5f7;
+    color:#20313c;
+    font-size:16px;
+    font-weight:450;
+    line-height:1.2;
+    -webkit-appearance:none;
+    appearance:none;
+  }
+  .mobileShiftFields .commutePart input:focus-visible {
+    outline:2px solid #407b98;
+    outline-offset:1px;
+    border-color:#407b98;
+  }
+  .mobileShiftFields .commutePart input:disabled {
+    background:#f4f6f7;
+    color:#5a6971;
+    -webkit-text-fill-color:#5a6971;
+    opacity:1;
+  }
+  .mobileShiftFields .commutePart > span {
+    right:11px;
+    font-size:14px;
+    font-weight:650;
+  }
+  .mobileShiftFields .mobileField-working input,
+  .mobileShiftFields .mobileField-shiftsClaim input {
+    background:#fff8e7;
+    border-color:#d8c18a;
+  }
+  .mobileShiftFields .mobileField-working input:disabled,
+  .mobileShiftFields .mobileField-shiftsClaim input:disabled {
+    background:#f4f6f7;
+    border-color:#cbd6dc;
+  }
+}
