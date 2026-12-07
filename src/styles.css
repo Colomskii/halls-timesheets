@@ -666,3 +666,25 @@
 @media print {
   .sessionExpiryBackdrop { display: none !important; }
 }
+
+/* Live totals and shared print/PDF shift count. */
+.timesheetTable .totalsRow td { background:#edf2f4; font-size:10px; font-weight:750; padding:5px; text-align:center; height:30px; }
+.timesheetTable .totalsRow td:first-child { text-align:right; }
+.timesheetTable .totalsRow td.yellowCell { background:#ffe39b; }
+.printedShiftTotal { color:#b00000; font-size:13px; font-weight:800; text-align:center; padding:5px 0 2px; break-inside:avoid; }
+.mobileTotals { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:14px; padding:14px; border:1px solid #cbd7dd; border-radius:9px; background:#fff; }
+.mobileTotals div { display:flex; flex-direction:column; gap:5px; }
+.mobileTotals span,.mobileTotals small { font-size:12px; color:#536873; }
+.mobileTotals strong { font-size:22px; color:#243b46; }
+.mobileTotals small { grid-column:1/-1; }
+
+/* Mandatory first-login / reset password form. */
+.mandatoryPasswordCard{max-width:440px;}
+.mandatoryPasswordCard>p{line-height:1.55;}
+.mandatoryPasswordCard>small{display:block;color:#647783;font-size:12px;line-height:1.5;}
+.mandatoryPasswordCard>.secondary{justify-content:center;}
+.mandatoryPasswordCard>.error{padding:10px;border-radius:5px;color:#a02325;}
+
+/* Compact grand-total row on the final printed/PDF page. */
+.pdfExportSandbox .timesheetTable .totalsRow td { height:24px !important; padding:3px !important; font-size:9px !important; }
+@media print { .printPage .timesheetTable .totalsRow td { height:24px !important; padding:3px !important; font-size:9px !important; } }

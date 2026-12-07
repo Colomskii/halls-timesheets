@@ -105,7 +105,7 @@ export default function StaffRegister({staff, currentUserUid}) {
     {error&&<div className="alert error" role="alert">{error}<button onClick={()=>setError('')} aria-label="Dismiss error">×</button></div>}
     {message&&<div className="notice" role="status">{message}</div>}
     {credentials&&<div className="credentialsBox" role="status">
-      <div className="credentialsHeader"><ShieldCheck size={22}/><div><strong>Account details ready</strong><small>Copy these now and share privately with {credentials.displayName}. The password won't be shown again.</small></div></div>
+      <div className="credentialsHeader"><ShieldCheck size={22}/><div><strong>Account details ready</strong><small>Copy these now and share privately with {credentials.displayName}. The password won't be shown again. The employee must change it when they sign in.</small></div></div>
       <div className="credentialGrid"><div><small>Username</small><b>{credentials.username}</b></div><div><small>Temporary password</small><code>{credentials.password}</code></div></div>
       <div className="credentialActions"><button type="button" className="secondary" onClick={()=>navigator.clipboard.writeText(`Username: ${credentials.username}\nTemporary password: ${credentials.password}`)}><Copy size={15}/> Copy login details</button><button type="button" className="secondary" onClick={()=>setCredentials(null)}><Check size={15}/> Done</button></div>
     </div>}
@@ -130,7 +130,7 @@ export default function StaffRegister({staff, currentUserUid}) {
           <label>Employment status<input maxLength={100} placeholder="e.g. Employed / Self-employed" value={form.employmentStatus} onChange={e=>setField('employmentStatus',e.target.value)}/></label>
           <label>Account role<select value={form.role} onChange={e=>setField('role',e.target.value)}><option value="staff">Employee</option><option value="admin">Administrator</option></select></label>
           <label className="checkline"><input type="checkbox" checked={form.active} disabled={editing===currentUserUid} onChange={e=>setField('active',e.target.checked)}/> Active account</label>
-          {editing==='create'&&<div className="passwordSection"><label>Temporary password<PasswordField value={tempPassword} onChange={setTempPassword}/></label><button type="button" className="secondary" onClick={()=>setTempPassword(generatePassword())}><RefreshCw size={14}/> Generate another</button><br></br><small>Give the employee their username and password privately.<br></br> They can change their password after signing in.</small></div>}
+          {editing==='create'&&<div className="passwordSection"><label>Temporary password<PasswordField value={tempPassword} onChange={setTempPassword}/></label><button type="button" className="secondary" onClick={()=>setTempPassword(generatePassword())}><RefreshCw size={14}/> Generate another</button><br></br><small>Give the employee their username and password privately.<br></br> They must change their password before accessing the application.</small></div>}
         </div>
         <div className="modalActions"><button type="button" className="secondary" onClick={close}>Cancel</button><button className="btn" type="submit" disabled={busy}>{busy?'Saving…':editing==='create'?'Create employee account':'Save changes'}</button></div>
       </form>

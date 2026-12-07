@@ -8,6 +8,8 @@ import AccountSettings from './AccountSettings';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 
+// Use the local calendar date, not UTC (which can differ near midnight).
+const todayLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 const emptyRow = () => ({ id:crypto.randomUUID(), date:'', onCall:'', location:'', start:'', finish:'', breaks:'', commute:'', swipe:'', working:'', shiftsClaim:'', duty:'', rest:'', risk:'', fatigue:'' });
 const safeRows = rows => (rows?.length ? rows : Array.from({length:9},emptyRow));
 const blankSheet = profile => ({employeeId:auth.currentUser.uid,employeeName:profile.displayName,employmentStatus:profile.employmentStatus||'',period:new Date().toISOString().slice(0,7),weekNo:'',status:'draft',rows:Array.from({length:9},emptyRow),declarationAccepted:false,declarationName:'',declarationDate:'',managerName:'',managerDate:'',managerSignature:'',reviewNote:'',officeNote:''});
@@ -30,6 +32,28 @@ function normaliseClock(raw) {
   if (hours > 23 || minutes > 59) return null;
   return `${digits.slice(0, 2)}:${digits.slice(2)}`;
 }
+// Totals are derived, never persisted or written into the office fields.
+function timesheetTotals(rows) {
+  let hours = 0, shifts = 0, estimated = false;
+  const numeric = raw => {
+    const value = String(raw ?? '').trim();
+    return /^\d+(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value)) ? Number(value) : null;
+  };
+  const minutes = clock => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+  for (const row of rows) {
+    const start = normaliseClock(row.start), finish = normaliseClock(row.finish);
+    if (!String(row.date ?? '').trim() || !String(row.location ?? '').trim() || !start || !finish) continue;
+    const recordedHours = numeric(row.working);
+    const recordedShifts = numeric(row.shiftsClaim);
+    if (recordedHours === null) {
+      hours += ((minutes(finish) - minutes(start) + 1440) % 1440) / 60;
+      estimated = true;
+    } else hours += recordedHours;
+    shifts += recordedShifts ?? 1;
+  }
+  return { hours: hours.toFixed(2), shifts: Number(shifts.toFixed(4)), estimated };
+}
+
 function clockWhileTyping(raw) {
   const clean = String(raw ?? '').replace(/[^0-9:]/g, '').slice(0, 5);
   return normaliseClock(clean) || clean;
@@ -142,6 +166,10 @@ const ISOLATED_PRINT_CSS = `
   .timesheetTable th.fatigueHead { background:#c54d52; color:white; }
   .timesheetTable td { height:32px; border:1px solid #848d92; padding:3px; overflow-wrap:anywhere; font-size:9px; vertical-align:middle; }
   .timesheetTable td.yellowCell { background:#ffe39b; }
+  .timesheetTable .totalsRow td { height:24px; padding:3px; font-size:9px; font-weight:bold; text-align:center; background:#edf2f4; }
+  .timesheetTable .totalsRow td:first-child { text-align:right; }
+  .timesheetTable .totalsRow td.yellowCell { background:#ffe39b; }
+  .printedShiftTotal { color:#b00000; font-size:13px; font-weight:800; text-align:center; padding:5px 0 2px; break-inside:avoid; }
   .sheetFooter { margin-top:7px; border:1px solid #26323a; border-top:7px solid #1c2730; display:flex; font-size:9px; min-height:114px; break-inside:avoid; page-break-inside:avoid; }
   .requirements { flex:1; min-width:0; padding:5px 5px 0; }
   .requirements>div { margin-bottom:2px; }
@@ -429,12 +457,36 @@ function LogButton({children,...props}){return <button className="btn" {...props
 function App(){
  const [session,setSession]=useState(undefined),[profile,setProfile]=useState(null),[authError,setAuthError]=useState(''),[loginName,setLoginName]=useState(''),[password,setPassword]=useState('');
  const [view,setView]=useState('history'),[sheets,setSheets]=useState([]),[staff,setStaff]=useState([]),[selected,setSelected]=useState(null),[editor,setEditor]=useState(null),[busy,setBusy]=useState(false),[pdfBusy,setPdfBusy]=useState(false),[error,setError]=useState(''),[filterEmployee,setFilterEmployee]=useState('all'),[filterScope,setFilterScope]=useState('all');
- useEffect(()=>{if(!auth)return;return onAuthStateChanged(auth,async user=>{setSession(user);setProfile(null);if(user){try{const snap=await getDoc(doc(db,'users',user.uid));setProfile(snap.exists()?snap.data():{missing:true});}catch(e){setProfile({missing:true});setAuthError(e.message)}}});},[]);
+ // Subscribe to the profile so a server-side password reset also blocks an open session.
+ useEffect(()=>{
+   if(!auth)return;
+   let unsubscribeProfile, generation=0;
+   const unsubscribeAuth=onAuthStateChanged(auth,async user=>{
+     const current=++generation;
+     unsubscribeProfile?.();setSession(user);setProfile(null);setPassword('');setSheets([]);setStaff([]);setEditor(null);setSelected(null);setView('history');setError('');setFilterEmployee('all');setFilterScope('all');
+     if(!user)return;
+     try{
+       const token=await user.getIdTokenResult();
+       if(current!==generation)return;
+       unsubscribeProfile=onSnapshot(doc(db,'users',user.uid),snap=>{
+         if(current!==generation)return;
+         const data=snap.exists()?snap.data():{missing:true};
+         if(data.mustChangePassword!==true && data.passwordChangedAt!=null && Number(token.claims.auth_time)<=data.passwordChangedAt){
+           setProfile(null);setAuthError('Password changed. Please sign in again with your new password.');
+           void signOut(auth).catch(()=>setProfile({missing:true}));return;
+         }
+         setProfile(data);
+       },e=>{if(current===generation){setProfile({missing:true});setAuthError(e.message);}});
+     }catch(e){if(current===generation){setProfile({missing:true});setAuthError(e.message);}}
+   });
+   return ()=>{generation++;unsubscribeAuth();unsubscribeProfile?.();};
+ },[]);
+ useEffect(()=>{if(profile?.mustChangePassword===true){setEditor(null);setSelected(null);setView('history');setError('');}},[profile?.mustChangePassword]);
  // Never query all timesheets from an administrator login: that would expose other people's drafts.
  // Merge (1) this user's own sheets with (2) non-draft records shared for review.
  // Matching Firestore Security Rules must also enforce these restrictions server-side.
  useEffect(() => {
-   if (!session || !profile || profile.missing || profile.active !== true) { setSheets([]); return; }
+   if (!session || !profile || profile.missing || profile.active !== true || profile.mustChangePassword === true) { setSheets([]); return; }
    const ownQuery = query(collection(db, 'timesheets'), where('employeeId', '==', session.uid));
    const snapshots = { own: [], review: [] };
    const publish = () => {
@@ -453,7 +505,7 @@ function App(){
    }
    return () => unsubs.forEach(unsub => unsub());
  }, [session,profile]);
- useEffect(()=>{if(!session||profile?.role!=='admin')return;return onSnapshot(collection(db,'staffDirectory'),s=>setStaff(s.docs.map(d=>({uid:d.id,...d.data()})).sort((a,b)=>a.displayName.localeCompare(b.displayName))),e=>setError(e.message));},[session,profile]);
+ useEffect(()=>{if(!session||profile?.role!=='admin'||profile.active!==true||profile.mustChangePassword===true){setStaff([]);return;}return onSnapshot(collection(db,'staffDirectory'),s=>setStaff(s.docs.map(d=>({uid:d.id,...d.data()})).sort((a,b)=>a.displayName.localeCompare(b.displayName))),e=>setError(e.message));},[session,profile]);
  async function login(e){e.preventDefault();setAuthError('');try{const email=loginName.includes('@')?loginName.trim():`${loginName.trim().toLowerCase()}@halls-timesheets.local`;await signInWithEmailAndPassword(auth,email,password);}catch(e){setAuthError('Login failed. Check your username and password.')}}
  function openEditor(sheet){setSelected(sheet?.id||null);setEditor(sheet?{...sheet,rows:safeRows(sheet.rows).map(r=>({...r,id:r.id||crypto.randomUUID()}))}:blankSheet(profile));setView('editor');setError('')}
  async function audit(action,id,details={}){try{await addDoc(collection(db,'auditLogs'),{action,timesheetId:id,actorUid:session.uid,timestamp:serverTimestamp(),...details});}catch(e){console.warn('Audit logging failed:',e.message)}}
@@ -545,6 +597,7 @@ function App(){
  if(!session)return <main className="loginWrap"><form className="loginCard" onSubmit={login}><div className="brandIcon"><ClipboardList/></div><h1>Hall's Timesheets</h1><p>Fatigue Risk Management · HB.FRM.82</p><label>Username or email<input value={loginName} onChange={e=>setLoginName(e.target.value)} autoComplete="username" required placeholder="Username"/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="current-password" required placeholder="Password"/></label>{authError&&<p className="error">{authError}</p>}<button className="primary">Sign in</button></form></main>;
  if(!profile)return <main className="setup">Loading employee account…</main>;
  if(profile.missing||!profile.active)return <main className="setup"><h2>Account not activated</h2><p>Your login exists, but no active employee profile has been linked to it. Contact an administrator to activate your employee account.</p><button onClick={()=>signOut(auth)}>Sign out</button></main>;
+ if(profile.mustChangePassword===true)return <><AccountSettings key={session.uid} profile={profile} mandatory={true}/><SessionInactivityGuard key={session.uid}/></>;
  return <div className="shell"><aside className="sidebar"><div className="sideBrand"><ClipboardList size={24}/><div><strong>HALL'S</strong><small>TIMESHEETS</small></div></div><nav><button className={view==='history'?'active':''} onClick={()=>{setView('history');setError('')}}><FileText size={17}/> {isAdmin?'Timesheets':'My timesheets'}</button><button className={view==='editor'?'active':''} onClick={()=>openEditor(null)}><Plus size={17}/> New timesheet</button>{isAdmin&&<button className={view==='staff'?'active':''} onClick={()=>setView('staff')}><Users size={17}/> Employee register</button>}<button className={view==='account'?'active':''} onClick={()=>setView('account')}><Settings size={17}/> Account settings</button></nav><div className="sideFoot"><span>{profile.displayName}<small>{isAdmin?'Administrator':'Employee'}</small></span><button onClick={()=>signOut(auth)} title="Sign out"><LogOut size={18}/></button></div></aside><div className="mainArea"><header className="topbar"><strong>Fatigue Risk Management</strong><span>HB.FRM.82 · Rev 10</span></header><main className="content">{error&&<div className="alert error">{error}<button onClick={()=>setError('')}>×</button></div>}
  {view==='history'&&<><div className="pageHead"><div><h1>{isAdmin?'Timesheets':'My timesheets'}</h1><p>{isAdmin?'Review colleagues’ submissions and manage your own private drafts.':'Access saved, submitted and historical records.'}</p></div><LogButton onClick={()=>openEditor(null)}><Plus size={16}/> New timesheet</LogButton></div>{isAdmin&&<div className="timesheetScope" role="group" aria-label="Timesheet list view">
     <button className={filterScope==='all'?'active':''} type="button" onClick={()=>setFilterScope('all')}>All visible</button>
@@ -603,14 +656,22 @@ function MobileNativePicker({ type, value, disabled, ...inputProps }) {
   return <span className={`mobilePicker mobilePicker-${type} ${!value ? 'isEmpty' : ''} ${disabled ? 'isDisabled' : ''}`}>
     <span className="mobilePickerText" aria-hidden="true">{formatMobilePickerValue(type, value)}</span>
     <CalendarDays className="mobilePickerIcon" size={18} aria-hidden="true" />
-    <input {...inputProps} type={type} value={value || ''} disabled={disabled} />
+    <input {...inputProps} type={type} value={value || ''} disabled={disabled} onInput={type==='date'?inputProps.onChange:undefined} />
   </span>;
 }
 
 function Timesheet({sheet,setSheet,editable,admin}){
   const rows=safeRows(sheet.rows);
+  const totals=timesheetTotals(rows);
   const update=(key,value)=>setSheet(s=>({...s,[key]:value}));
-  const updateRow=(i,key,value)=>setSheet(s=>({...s,rows:s.rows.map((r,j)=>i===j?{...r,[key]:value}:r)}));
+  const updateRow=(i,key,value)=>setSheet(s=>({...s,rows:s.rows.map((r,j)=>{
+    if(i!==j) return r;
+    // Commit today's date when an unused row receives its first real entry.
+    // Safari's native picker may visually suggest today without firing change.
+    // Leave unused rows blank and respect dates explicitly selected or cleared.
+    const defaultDate = editable && key!=='date' && !rowHasData(r) && String(value??'').trim() ? todayLocal() : r.date;
+    return {...r,date:defaultDate,[key]:value};
+  })}));
   const printable=rows.filter(rowHasData);
   const pages=Array.from({length:Math.max(1,Math.ceil(printable.length/9))},(_,i)=>printable.slice(i*9,i*9+9));
   const [expandedShiftId,setExpandedShiftId]=useState(()=>rows[0]?.id||null);
@@ -664,8 +725,8 @@ function Timesheet({sheet,setSheet,editable,admin}){
     </label>;
   }
   const dateType='date';const selectKeys=['onCall','breaks'];
-  function gridTable(displayRows,print=false){return <table className="timesheetTable"><colgroup>{[8,6,14,7,7,6,7,6,6,6,7,7,6,7].map((w,i)=><col key={i} style={{width:`${w}%`}}/>)}</colgroup><thead><tr>{columns.map(([key,label])=><th key={key} className={key==='risk'?'riskHead':key==='fatigue'?'fatigueHead':''}>{label}</th>)}</tr></thead><tbody>{displayRows.map((r,i)=><tr key={r.id||i}>{columns.map(([key])=><td key={key} className={key==='working'||key==='shiftsClaim'?'yellowCell':''}>{print?<span>{r[key]||'\u00a0'}</span>:selectKeys.includes(key)?<select aria-label={key} value={r[key]||''} disabled={!editable} onChange={e=>updateRow(i,key,e.target.value)}><option value=""></option><option>Yes</option><option>No</option></select>:['start','finish'].includes(key)?<ClockEntry label={key==='start'?'Start time':'Finish time'} className="clockDesktop" rowIndex={i} value={r[key]||''} disabled={!editable} onChange={value=>updateRow(i,key,value)} />:<input aria-label={key} data-timesheet-row={i} data-timesheet-field={key} disabled={!editable&&!(admin&&officeKeys.includes(key))} className="tableInput" type={key==='date'?dateType:'text'} value={r[key]||''} onChange={e=>updateRow(i,key,e.target.value)} onBlur={key==='date'?e=>updateRow(i,key,e.currentTarget.value):undefined}/>}</td>)}</tr>)}</tbody></table>}
-  function front(pageNo,print=false){return <><div className="sheetHeader"><div className="paperMeta"><strong>Document: HB.FRM.82</strong><span>Date Issue: 11/2022</span><span>Rev: 10</span></div><h2>TIMESHEET - (FATIGUE - RISK MANAGEMENT NR/L2/OHS/003)</h2></div><div className="sheetInstructions"><b>The working hours is calculated using HSE-Fatigue-and-Risk-Index-FRI-Calculator (Weekly Cycle)</b><span>Fatigue Index: Should be no more than 35 for day shifts; should be no more than 45 for night shifts.</span><span>Risk Index: Scores should not be above 1.6.</span></div><div className="sheetTop"><div className="weekBlock"><label>Week No:</label>{print?<span>{sheet.weekNo||'\u00a0'}</span>:<input value={sheet.weekNo||''} disabled={!editable} onChange={e=>update('weekNo',e.target.value)}/>}</div><div className="paperTopEntries"><label>Employees Name: <strong>{sheet.employeeName}</strong></label><label>Employment Status: {print?<strong>{sheet.employmentStatus}</strong>:<input value={sheet.employmentStatus||''} disabled={!editable} onChange={e=>update('employmentStatus',e.target.value)}/>}</label><label>MONTH {print?<strong>{displayPeriod(sheet.period)}</strong>:<input type="month" value={sheet.period||''} disabled={!editable} onChange={e=>update('period',e.target.value)}/>}</label></div><div className="officeLabel">OFFICE USE</div></div>{print?gridTable([...pages[pageNo],...Array.from({length:Math.max(0,9-pages[pageNo].length)},emptyRow)],true):gridTable(rows)}</>}
+  function gridTable(displayRows,print=false,showTotals=!print){return <table className="timesheetTable"><colgroup>{[8,6,14,7,7,6,7,6,6,6,7,7,6,7].map((w,i)=><col key={i} style={{width:`${w}%`}}/>)}</colgroup><thead><tr>{columns.map(([key,label])=><th key={key} className={key==='risk'?'riskHead':key==='fatigue'?'fatigueHead':''}>{label}</th>)}</tr></thead><tbody>{displayRows.map((r,i)=><tr key={r.id||i}>{columns.map(([key])=><td key={key} className={key==='working'||key==='shiftsClaim'?'yellowCell':''}>{print?<span>{r[key]||'\u00a0'}</span>:selectKeys.includes(key)?<select aria-label={key} value={r[key]||''} disabled={!editable} onChange={e=>updateRow(i,key,e.target.value)}><option value=""></option><option>Yes</option><option>No</option></select>:['start','finish'].includes(key)?<ClockEntry label={key==='start'?'Start time':'Finish time'} className="clockDesktop" rowIndex={i} value={r[key]||''} disabled={!editable} onChange={value=>updateRow(i,key,value)} />:<input aria-label={key} data-timesheet-row={i} data-timesheet-field={key} disabled={!editable&&!(admin&&officeKeys.includes(key))} className="tableInput" type={key==='date'?dateType:'text'} value={r[key]||''} onChange={e=>updateRow(i,key,e.target.value)} onInput={key==='date'?e=>updateRow(i,key,e.currentTarget.value):undefined} onBlur={key==='date'?e=>updateRow(i,key,e.currentTarget.value):undefined}/>}</td>)}</tr>)}</tbody>{showTotals && <tfoot><tr className="totalsRow"><td colSpan={8}>TOTAL{totals.estimated ? ' (hours estimated where not recorded)' : ''}</td><td className="yellowCell">{totals.hours}</td><td className="yellowCell">{totals.shifts}</td><td colSpan={4}></td></tr></tfoot>}</table>}
+  function front(pageNo,print=false){return <><div className="sheetHeader"><div className="paperMeta"><strong>Document: HB.FRM.82</strong><span>Date Issue: 11/2022</span><span>Rev: 10</span></div><h2>TIMESHEET - (FATIGUE - RISK MANAGEMENT NR/L2/OHS/003)</h2></div><div className="sheetInstructions"><b>The working hours is calculated using HSE-Fatigue-and-Risk-Index-FRI-Calculator (Weekly Cycle)</b><span>Fatigue Index: Should be no more than 35 for day shifts; should be no more than 45 for night shifts.</span><span>Risk Index: Scores should not be above 1.6.</span></div><div className="sheetTop"><div className="weekBlock"><label>Week No:</label>{print?<span>{sheet.weekNo||'\u00a0'}</span>:<input value={sheet.weekNo||''} disabled={!editable} onChange={e=>update('weekNo',e.target.value)}/>}</div><div className="paperTopEntries"><label>Employees Name: <strong>{sheet.employeeName}</strong></label><label>Employment Status: {print?<strong>{sheet.employmentStatus}</strong>:<input value={sheet.employmentStatus||''} disabled={!editable} onChange={e=>update('employmentStatus',e.target.value)}/>}</label><label>MONTH {print?<strong>{displayPeriod(sheet.period)}</strong>:<input type="month" value={sheet.period||''} disabled={!editable} onChange={e=>update('period',e.target.value)}/>}</label></div><div className="officeLabel">OFFICE USE</div></div>{print?gridTable([...pages[pageNo],...Array.from({length:Math.max(0,9-pages[pageNo].length)},emptyRow)],true,pageNo===pages.length-1):gridTable(rows)}{print&&pageNo===pages.length-1&&<div className="printedShiftTotal">TOTAL SHIFTS CLAIMED: {totals.shifts}</div>}</>}
   const legal=<div className="sheetFooter"><div className="requirements"><div>1. No-one shall work more than 13 consecutive turns of duty in any 14-day period.</div><div>2. No more than 72 hours to be worked per calendar week (00:00hrs Sunday to 23:59 hrs Saturday).</div><div>3. No more than 12 hours to be worked per turn of duty/shift.</div><div>4. A minimum rest period of 12 hours between shifts including any travelling time.</div><div>5. Ensure to access the Sentinel App through using Swipe In/Out on every shift with the COSS / person in charge (maintaining safe access to the NWR Infrastructure).</div><strong>DECLARATION</strong><div>I hereby waive the restrictions on the 48 hour average weekly working time set out in Working Time Regulations 1998 (normal average of over 17 weeks).</div><div className="signature"><div>Signature: <b>{sheet.declarationName||''}</b></div><div className="noticeOrange">Note: Not driving; sharing transportation</div></div><div className="dateSign">Date Sign: {sheet.declarationDate||''}</div></div><div className="managerBox"><strong>MANAGER'S APPROVAL:</strong><div>Name: {sheet.managerName||''}</div><div>Signature: {sheet.managerSignature||''}</div><div>Date Signed: {sheet.managerDate||''}</div></div></div>;
   return <>
     {/* Desktop: the original form stays fully editable and unchanged. */}
@@ -702,6 +763,7 @@ function Timesheet({sheet,setSheet,editable,admin}){
         })}
       </div>
       {editable&&<button type="button" className="mobileAddShift" onClick={addMobileShift}><Plus size={18}/> Add another shift</button>}
+      <div className="mobileTotals" aria-live="polite"><div><span>Total working hours</span><strong>{totals.hours}</strong></div><div><span>Total shifts claimed</span><strong>{totals.shifts}</strong></div>{totals.estimated&&<small>Hours estimated from start and finish where office hours are not recorded; breaks not deducted.</small>}</div>
       <p className="mobileRowHint">{printable.length} entered shift row(s) · {pages.length} printable A4 landscape page(s). You can repeat a shift using Duplicate shift.</p>
       <button type="button" className="mobileOriginalToggle" aria-expanded={showOriginal} onClick={()=>setShowOriginal(value=>!value)}>{showOriginal?<EyeOff size={17}/>:<Eye size={17}/>} {showOriginal?'Hide original form':'View original form'} {showOriginal?<ChevronUp size={16}/>:<ChevronDown size={16}/>}</button>
     </div>
