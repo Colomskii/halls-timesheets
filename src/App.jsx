@@ -509,7 +509,18 @@ function App(){
    return () => unsubs.forEach(unsub => unsub());
  }, [session,profile]);
  useEffect(()=>{if(!session||profile?.role!=='admin'||profile.active!==true||profile.mustChangePassword===true){setStaff([]);return;}return onSnapshot(collection(db,'staffDirectory'),s=>setStaff(s.docs.map(d=>({uid:d.id,...d.data()})).sort((a,b)=>a.displayName.localeCompare(b.displayName))),e=>setError(e.message));},[session,profile]);
- async function login(e){e.preventDefault();setAuthError('');try{const email=loginName.includes('@')?loginName.trim():`${loginName.trim().toLowerCase()}@halls-timesheets.local`;await signInWithEmailAndPassword(auth,email,password);}catch(e){setAuthError('Login failed. Check your username and password.')}}
+ async function login(e){
+   e.preventDefault();
+   // Release the login field and native keyboard before the authenticated view replaces it.
+   const focused = document.activeElement;
+   if (focused instanceof HTMLElement && e.currentTarget.contains(focused)) focused.blur();
+   setAuthError('');
+   try{
+     const email=loginName.includes('@')?loginName.trim():`${loginName.trim().toLowerCase()}@halls-timesheets.local`;
+     await signInWithEmailAndPassword(auth,email,password);
+     window.scrollTo(0,0);
+   }catch(e){setAuthError('Login failed. Check your username and password.')}
+ }
  function openEditor(sheet){setSelected(sheet?.id||null);setEditor(sheet?{...sheet,rows:safeRows(sheet.rows).map(r=>({...r,id:r.id||crypto.randomUUID()}))}:blankSheet(profile));setView('editor');setError('')}
  async function audit(action,id,details={}){try{await addDoc(collection(db,'auditLogs'),{action,timesheetId:id,actorUid:session.uid,timestamp:serverTimestamp(),...details});}catch(e){console.warn('Audit logging failed:',e.message)}}
  async function saveSheet(submit=false){
@@ -601,7 +612,12 @@ function App(){
  if(!profile)return <main className="setup">Loading employee account…</main>;
  if(profile.missing||!profile.active)return <main className="setup"><h2>Account not activated</h2><p>Your login exists, but no active employee profile has been linked to it. Contact an administrator to activate your employee account.</p><button onClick={()=>signOut(auth)}>Sign out</button></main>;
  if(profile.mustChangePassword===true)return <><AccountSettings key={session.uid} profile={profile} mandatory={true}/><SessionInactivityGuard key={session.uid}/></>;
- return <div className="shell"><aside className="sidebar"><div className="sideBrand"><ClipboardList size={24}/><div><strong>HALL'S</strong><small>TIMESHEETS</small></div></div><nav><button className={view==='history'?'active':''} onClick={()=>{setView('history');setError('')}}><FileText size={17}/> {isAdmin?'Timesheets':'My timesheets'}</button><button className={view==='editor'?'active':''} onClick={()=>openEditor(null)}><Plus size={17}/> New timesheet</button>{isAdmin&&<button className={view==='staff'?'active':''} onClick={()=>setView('staff')}><Users size={17}/> Employee register</button>}<button className={view==='account'?'active':''} onClick={()=>setView('account')}><Settings size={17}/> Account settings</button></nav><div className="sideFoot"><span>{profile.displayName}<small>{isAdmin?'Administrator':'Employee'}</small></span><button onClick={()=>signOut(auth)} title="Sign out"><LogOut size={18}/></button></div></aside><div className="mainArea"><header className="topbar"><strong>Fatigue Risk Management</strong><span>HB.FRM.82 · Rev 10</span></header><main className="content">{error&&<div className="alert error">{error}<button onClick={()=>setError('')}>×</button></div>}
+ return <div className="shell"><aside className="sidebar"><div className="sideBrand"><ClipboardList size={24}/><div><strong>HALL'S</strong><small>TIMESHEETS</small></div></div><nav className={`mainNav${isAdmin ? ' mainNavAdmin' : ''}`} aria-label="Main navigation">
+    <button className={view==='history'?'active':''} onClick={()=>{setView('history');setError('')}}><FileText size={17}/> <span className="navLabel">{isAdmin?'Timesheets':'My timesheets'}</span></button>
+    <button className={view==='editor'?'active':''} onClick={()=>openEditor(null)}><Plus size={17}/> <span className="navLabel">New timesheet</span></button>
+    {isAdmin&&<button className={view==='staff'?'active':''} onClick={()=>setView('staff')}><Users size={17}/> <span className="navLabel">Employee register</span></button>}
+    <button type="button" className={`navSettings${view==='account'?' active':''}`} onClick={()=>setView('account')} aria-label="Account settings" title="Account settings"><Settings size={17} aria-hidden="true"/> <span className="navSettingsLabel">Account settings</span></button>
+  </nav><div className="sideFoot"><span>{profile.displayName}<small>{isAdmin?'Administrator':'Employee'}</small></span><button onClick={()=>signOut(auth)} title="Sign out"><LogOut size={18}/></button></div></aside><div className="mainArea"><header className="topbar"><strong>Fatigue Risk Management</strong><span>HB.FRM.82 · Rev 10</span></header><main className="content">{error&&<div className="alert error">{error}<button onClick={()=>setError('')}>×</button></div>}
  {view==='history'&&<><div className="pageHead"><div><h1>{isAdmin?'Timesheets':'My timesheets'}</h1><p>{isAdmin?'Review colleagues’ submissions and manage your own private drafts.':'Access saved, submitted and historical records.'}</p></div><LogButton onClick={()=>openEditor(null)}><Plus size={16}/> New timesheet</LogButton></div>{isAdmin&&<div className="timesheetScope" role="group" aria-label="Timesheet list view">
     <button className={filterScope==='all'?'active':''} type="button" onClick={()=>setFilterScope('all')}>All visible</button>
     <button className={filterScope==='mine'?'active':''} type="button" onClick={()=>{setFilterScope('mine');setFilterEmployee('all')}}>My timesheets</button>
