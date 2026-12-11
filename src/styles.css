@@ -822,13 +822,34 @@
   }
 }
 
-/* Prevent automatic iOS Safari focus zoom on authentication fields.
-   Labels retain their original size; only editable controls need 16px.
-   Pinch-to-zoom remains available. Also cover touch devices in landscape. */
+/* Mobile controls: prevent WebKit focus zoom throughout the interactive UI.
+   Keep the navigation and desktop/print styles intact. */
 @media screen and (max-width: 900px), screen and (hover: none) and (pointer: coarse) {
-  .loginCard input:not([type='checkbox']),
-  .accountCard input:not([type='checkbox']),
-  .mandatoryPasswordCard input:not([type='checkbox']) {
+  .loginCard input:not([type='checkbox']):not([type='radio']),
+  .accountCard input:not([type='checkbox']):not([type='radio']),
+  .mandatoryPasswordCard input:not([type='checkbox']):not([type='radio']),
+  .staffAdmin input:not([type='checkbox']):not([type='radio']),
+  .staffAdmin select,
+  .staffAdmin textarea,
+  .filterLine select,
+  .declarationBox input:not([type='checkbox']):not([type='radio']),
+  .officeInputs input,
+  .officeInputs textarea,
+  .reviewPanel textarea {
     font-size: 16px;
+    min-width: 0;
+    max-width: 100%;
   }
+  .loginCard button,
+  .sidebar .mainNav > button {
+    touch-action: manipulation;
+  }
+}
+
+/* Avoid the login grid's intrinsic minimum width expanding narrow viewports. */
+@media screen and (max-width: 900px) {
+  .loginWrap { grid-template-columns: minmax(0, 1fr); }
+  .loginCard { min-width: 0; padding: clamp(20px, 7vw, 36px); }
+  .loginCard label { min-width: 0; }
+  .loginCard input:not([type='checkbox']):not([type='radio']) { width: 100%; }
 }

@@ -5,6 +5,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
+    <!-- Prevent automatic input-focus zoom on Apple mobile WebKit. -->
+    <script>
+      (function () {
+        var appleMobile = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+        if (appleMobile && /AppleWebKit/i.test(navigator.userAgent)) {
+          document.querySelector('meta[name="viewport"]').setAttribute(
+            'content',
+            'width=device-width, initial-scale=1.0, maximum-scale=1.0'
+          );
+        }
+      })();
+    </script>
+
     <!-- Website Title -->
     <title>Hall's Timesheets</title>
 
